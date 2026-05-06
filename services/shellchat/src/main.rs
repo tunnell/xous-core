@@ -171,6 +171,9 @@ impl Repl {
             })
             .expect("couldn't register Ux context for shellchat");
 
+        #[cfg(not(target_os = "xous"))] // on the device the PDDB allows it, after the PIN
+        gam.allow_mainmenu().ok();
+
         let content = gam.request_content_canvas(token.unwrap()).expect("couldn't get content canvas");
         log::trace!("content canvas {:?}", content);
         let screensize = gam.get_canvas_bounds(content).expect("couldn't get dimensions of content canvas");

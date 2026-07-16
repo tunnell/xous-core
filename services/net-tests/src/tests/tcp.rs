@@ -460,8 +460,6 @@ pub fn tcp_listener_port_zero_assigned() {
 
 /// connect_timeout(addr, Duration::MAX) to a live listener must succeed, not
 /// overflow into an immediate failure.
-/// XFAIL: the saturated u64 timeout-ms overflow smoltcp's i64-ms Instant math and poison the connect before
-/// the SYN, services/net/src/std_tcpstream.rs.
 pub fn tcp_connect_timeout_duration_max_ok() {
     let port = next_port();
     let addr = SocketAddr::new(LOOPBACK, port);
@@ -1050,7 +1048,4 @@ pub const TESTS: &[TestEntry] = &[
     ("tcp::tcp_blocked_write_resumes_on_peer_read", tcp_blocked_write_resumes_on_peer_read as fn()),
 ];
 
-pub const XFAILS: &[XfailEntry] = &[
-    ("tcp::tcp_half_close_server_replies_after_client_fin", "NTC-3"),
-    ("tcp::tcp_connect_timeout_duration_max_ok", "NTC-13"),
-];
+pub const XFAILS: &[XfailEntry] = &[("tcp::tcp_half_close_server_replies_after_client_fin", "NTC-3")];

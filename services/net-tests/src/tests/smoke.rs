@@ -136,7 +136,6 @@ pub fn tcp_connect_refused() {
 }
 
 /// shutdown(Write) must deliver EOF to the peer: its read returns Ok(0).
-/// XFAIL: StdTcpStreamShutdown never calls socket.close(), so no FIN is
 /// emitted and the peer never sees EOF, services/net/src/main.rs.
 pub fn tcp_shutdown_write() {
     let port = next_port();
@@ -378,8 +377,5 @@ pub const TESTS: &[(&str, fn())] = &[
     ("smoke::tcp_nonblocking_read_wouldblock", tcp_nonblocking_read_wouldblock as fn()),
 ];
 
-pub const XFAILS: &[(&str, &str)] = &[
-    ("smoke::tcp_connect_refused", "NTC-6"),
-    ("smoke::tcp_shutdown_write", "NTC-4"),
-    ("smoke::udp_send_recv_loopback", "NTC-2"),
-];
+pub const XFAILS: &[(&str, &str)] =
+    &[("smoke::tcp_connect_refused", "NTC-6"), ("smoke::udp_send_recv_loopback", "NTC-2")];

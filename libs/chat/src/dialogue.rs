@@ -4,7 +4,7 @@ pub mod post;
 
 use core::slice::{Iter, IterMut};
 use std::collections::HashMap;
-use std::io::{Error, ErrorKind};
+use std::io::{Error, ErrorKind, Read, Write};
 
 use author::Author;
 use gam::Gam;
@@ -215,5 +215,182 @@ impl Dialogue {
         } else {
             None
         }
+    }
+
+    /// Replace the stored record with this Dialogue and return its length in bytes.
+    ///
+    /// `delete` removes the old record and `create` opens a new, empty one. Neither is called if the
+    /// Dialogue is too large to store.
+    pub(crate) fn save<K: Write>(
+        &self,
+        delete: impl FnOnce() -> Result<(), Error>,
+        create: impl FnOnce() -> Result<K, Error>,
+    ) -> Result<usize, Error> {
+        let bytes = rkyv::to_bytes::<rkyv::rancor::Error>(self)
+            .map_err(|e| Error::new(ErrorKind::InvalidData, e.to_string()))?;
+        if bytes.len() > MAX_BYTES {
+            return Err(Error::new(
+                ErrorKind::InvalidData,
+                format!("Dialogue is {} bytes, the limit is {}", bytes.len(), MAX_BYTES),
+            ));
+        }
+        // a PddbKey cannot be truncated: a shorter archive would keep the old tail, where rkyv looks
+        // for the root
+        match delete() {
+            Err(e) if e.kind() != ErrorKind::NotFound => return Err(e),
+            _ => (),
+        }
+        create()?.write_all(&bytes)?;
+        Ok(bytes.len())
+    }
+
+    /// Read a whole Dialogue. A record that fails validation is an `InvalidData` error.
+    pub(crate) fn read_from<R: Read>(reader: &mut R) -> Result<Dialogue, Error> {
+        let mut bytes = Vec::<u8>::new();
+        reader.take((MAX_BYTES + 2) as u64).read_to_end(&mut bytes)?;
+        let mut aligned = rkyv::util::AlignedVec::<16>::with_capacity(bytes.len());
+        aligned.extend_from_slice(&bytes);
+        let archive = rkyv::access::<ArchivedDialogue, rkyv::rancor::Error>(&aligned)
+            .map_err(|e| Error::new(ErrorKind::InvalidData, e.to_string()))?;
+        rkyv::deserialize::<Dialogue, rkyv::rancor::Error>(archive)
+            .map_err(|e| Error::new(ErrorKind::InvalidData, e.to_string()))
+    }
+}
+
+/// True if a failed open or read means that there is no usable record, false if it may work later.
+pub(crate) fn no_usable_record(e: &Error) -> bool {
+    matches!(e.kind(), ErrorKind::NotFound | ErrorKind::InvalidData)
+}
+
+#[cfg(test)]
+mod save_tests {
+    use std::cell::RefCell;
+
+    use super::*;
+
+    /// PDDB_BUF_DATA_LEN, which is private to the pddb crate
+    const IPC_CAP: usize = 4072;
+
+    /// One record that behaves like a key in the PDDB.
+    struct Store(RefCell<Option<Vec<u8>>>);
+
+    /// Like a PddbKey, moves at most one IPC buffer in each call and never shortens the record.
+    struct Key<'a> {
+        store: &'a Store,
+        pos: usize,
+    }
+
+    impl Store {
+        fn new() -> Self { Self(RefCell::new(None)) }
+
+        fn delete(&self) -> Result<(), Error> {
+            self.0.borrow_mut().take().map(|_| ()).ok_or(ErrorKind::NotFound.into())
+        }
+
+        fn create(&self) -> Result<Key<'_>, Error> {
+            self.0.borrow_mut().get_or_insert_with(Vec::new);
+            Ok(Key { store: self, pos: 0 })
+        }
+
+        fn save(&self, dialogue: &Dialogue) -> Result<usize, Error> {
+            dialogue.save(|| self.delete(), || self.create())
+        }
+
+        fn load(&self) -> Result<Dialogue, Error> {
+            if self.0.borrow().is_none() {
+                return Err(ErrorKind::NotFound.into());
+            }
+            Dialogue::read_from(&mut Key { store: self, pos: 0 })
+        }
+    }
+
+    impl Write for Key<'_> {
+        fn write(&mut self, buf: &[u8]) -> Result<usize, Error> {
+            let mut record = self.store.0.borrow_mut();
+            let data = record.as_mut().ok_or(ErrorKind::BrokenPipe)?;
+            let n = buf.len().min(IPC_CAP);
+            if self.pos + n > data.len() {
+                data.resize(self.pos + n, 0);
+            }
+            data[self.pos..self.pos + n].copy_from_slice(&buf[..n]);
+            self.pos += n;
+            Ok(n)
+        }
+
+        fn flush(&mut self) -> Result<(), Error> { Ok(()) }
+    }
+
+    impl Read for Key<'_> {
+        fn read(&mut self, buf: &mut [u8]) -> Result<usize, Error> {
+            let record = self.store.0.borrow();
+            let data = record.as_ref().ok_or(ErrorKind::BrokenPipe)?;
+            let n = (data.len() - self.pos).min(buf.len()).min(IPC_CAP);
+            buf[..n].copy_from_slice(&data[self.pos..self.pos + n]);
+            self.pos += n;
+            Ok(n)
+        }
+    }
+
+    fn dialogue(posts: u64, text: &str) -> Dialogue {
+        let mut dialogue = Dialogue::new("test");
+        for i in 0..posts {
+            let author = if i % 2 == 0 { "alice" } else { "bob" };
+            dialogue.post_add(author, 1_000_000 + i, &format!("{i} {text}"), None, None).unwrap();
+        }
+        dialogue
+    }
+
+    fn posts(dialogue: &Dialogue) -> Vec<(&str, u64, &str)> {
+        dialogue
+            .posts()
+            .map(|p| (dialogue.author(p.author_id()).unwrap().name.as_str(), p.timestamp(), p.text()))
+            .collect()
+    }
+
+    #[test]
+    fn long_dialogue_is_saved_whole() {
+        let store = Store::new();
+        let long = dialogue(120, "a post of ordinary length");
+        assert!(store.save(&long).unwrap() > IPC_CAP);
+        assert_eq!(posts(&store.load().unwrap()), posts(&long));
+    }
+
+    #[test]
+    fn shorter_dialogue_replaces_a_longer_one() {
+        let store = Store::new();
+        let long_len = store.save(&dialogue(120, "a post of ordinary length")).unwrap();
+        let short = dialogue(1, "short");
+        assert!(store.save(&short).unwrap() < long_len);
+        assert_eq!(posts(&store.load().unwrap()), posts(&short));
+    }
+
+    #[test]
+    fn refused_or_failed_save_leaves_the_stored_copy() {
+        let store = Store::new();
+        let stored = dialogue(3, "stored");
+        store.save(&stored).unwrap();
+
+        let too_large = dialogue(40, &"x".repeat(2000));
+        assert_eq!(store.save(&too_large).unwrap_err().kind(), ErrorKind::InvalidData);
+        assert_eq!(posts(&store.load().unwrap()), posts(&stored));
+
+        let failed = dialogue(1, "new").save(|| Err(ErrorKind::Other.into()), || store.create());
+        assert_eq!(failed.unwrap_err().kind(), ErrorKind::Other);
+        assert_eq!(posts(&store.load().unwrap()), posts(&stored));
+    }
+
+    #[test]
+    fn only_a_missing_or_damaged_record_is_given_up() {
+        let store = Store::new();
+        assert!(no_usable_record(&store.load().unwrap_err()));
+
+        store.save(&dialogue(120, "a post of ordinary length")).unwrap();
+        store.0.borrow_mut().as_mut().unwrap().truncate(IPC_CAP);
+        assert!(no_usable_record(&store.load().unwrap_err()));
+
+        store.save(&dialogue(1, "good")).unwrap();
+        let mut key = Key { store: &store, pos: 0 };
+        store.delete().unwrap();
+        assert!(!no_usable_record(&Dialogue::read_from(&mut key).unwrap_err()));
     }
 }

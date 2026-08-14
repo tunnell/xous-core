@@ -407,6 +407,14 @@ impl Ui {
         }
     }
 
+    /// Set the flags on an Author of the current Dialogue; a warning no-op without one.
+    pub fn author_flags_set(&mut self, author: &str, flags: EnumSet<AuthorFlag>) {
+        match self.dialogue.as_mut() {
+            Some(dialogue) => dialogue.author_flags_set(author, flags),
+            None => log::warn!("no Dialogue available to set Author flags"),
+        }
+    }
+
     /// Return Some<Post> from the current Dialogue, or None
     ///
     /// # Arguments

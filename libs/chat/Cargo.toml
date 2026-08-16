@@ -38,3 +38,23 @@ rkyv = { version = "0.8.8", default-features = false, features = [
 
 [features]
 default = []
+hosted = [
+    "blitstr2/hosted",
+    "ux-api/hosted",
+    "gam/hosted",
+    "modals/hosted",
+    "pddb/hosted",
+    "llio/hosted",
+    "com/hosted",
+    "codec/hosted",
+]
+precursor = [
+    "blitstr2/precursor",
+    "ux-api/precursor",
+    "gam/precursor",
+    "modals/precursor",
+    "pddb/precursor",
+    "llio/precursor",
+    "com/precursor",
+    "codec/precursor",
+]

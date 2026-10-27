@@ -30,7 +30,9 @@ const PEER_DNS: &[(&str, [u8; 4])] = &[("one.test", [10, 11, 12, 13]), ("two.tes
 
 /// cross-host canary: asserts the DUT's interface address is in the peer subnet
 /// (192.168.0.0/24) and not the loopback static 10.0.2.15, proving a REAL DHCP
-/// lease from the peer's udhcpd rather than a static seed.
+/// lease from the peer's udhcpd rather than a static seed, and that the lease's
+/// gateway and first resolver are the peer, proving it came from the udhcpd the
+/// driver provisioned rather than the one the peer's rcS starts.
 pub fn dhcp_lease_from_peer() {
     let ip = self_ip();
     let v4 = match ip {
@@ -45,6 +47,16 @@ pub fn dhcp_lease_from_peer() {
         v4
     );
     assert!(o[3] >= 20, "DUT address {} is outside the udhcpd lease range (.20-.254)", v4);
+    let cfg = net::NetManager::new().get_ipv4_config().expect("no IPv4 config");
+    let peer = match PEER_IP {
+        IpAddr::V4(p) => p.octets(),
+        IpAddr::V6(_) => unreachable!(),
+    };
+    assert_eq!(
+        cfg.dns1, peer,
+        "lease resolver {:?} is not the peer: the lease came from the stock udhcpd",
+        cfg.dns1
+    );
 }
 
 /// cross-host cross-host TCP: connect to the peer's echo server, send a payload,

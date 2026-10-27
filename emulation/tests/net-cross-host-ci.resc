@@ -15,9 +15,11 @@
 # - the peer's rootfs must be a per-run scratch copy: its CFI flash writes back
 #   into the backing file, so $peer_rootfs points at a throwaway.
 #
-# All three machines start together; the driver (tools/std-net-cross-host-ci.py)
-# drives the peer console to provision its services (nc echo, dnsd) and rewrite
-# its udhcpd DNS option before the DUT boots far enough to take a lease.
+# All three machines start together, but the SoC and the EC CPUs are halted,
+# so the peer boots alone while the driver (tools/std-net-cross-host-ci.py)
+# provisions its services (nc echo, dnsd) and rewrites its udhcpd DNS option;
+# the driver then releases both CPUs (`sysbus.cpu IsHalted false`), so the
+# DUT's one DHCP lease can only come from the provisioned peer.
 
 # Overridable parameters; the driver sets these before including this file.
 $image_dir?=$ORIGIN/../../target/riscv32imac-unknown-xous-elf/release
@@ -157,8 +159,16 @@ mach set "EC"
 logLevel 3 sysbus.cpu
 mach clear
 
-# Start all machines. The peer boots and is provisioned by the driver before
-# the DUT's slower boot reaches wlan join + DHCP, so the DUT's lease sees the
-# finished peer config; the driver provisions the udhcpd/DNS options first to
-# widen that margin.
+# Hold the DUT: both of its CPUs start halted, and the driver releases them
+# (`sysbus.cpu IsHalted false` on each) once the peer's udhcpd runs with the
+# test options, so the DUT's DHCP discover can only ever be answered by the
+# provisioned peer. Without the hold the DUT raced the provisioning and, on a
+# loaded host, took its lease from the peer's stock udhcpd (wrong subnet, wrong
+# resolver). The CPUs are halted rather than the machines paused: a paused
+# machine stops the shared virtual time, so the peer would not boot either.
+mach set "SoC"
+sysbus.cpu IsHalted true
+mach set "EC"
+sysbus.cpu IsHalted true
+mach clear
 start

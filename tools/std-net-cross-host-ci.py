@@ -280,10 +280,9 @@ class RenodeRun:
 
     def bring_up_peer(self):
         """Log in to the peer and provision its test services and DHCP options.
-        All machines start together (the resc), but the peer boots and is
-        provisioned faster than the DUT reaches DHCP, and the udhcpd/DNS
-        reconfigure below runs first to widen that margin, so the DUT's lease
-        sees the resolver pointing at the peer's dnsd."""
+        The resc starts the SoC and the EC with their CPUs halted, so the peer
+        boots alone; release_dut() lets the DUT go once udhcpd runs with the
+        test options, so its lease can only come from the provisioned peer."""
         for _ in range(int(self.args.timeout_peer / 0.5)):
             if os.path.lexists(self.peer_pty):
                 break
@@ -301,10 +300,8 @@ class RenodeRun:
         if self.peer.expect(PEER_PROMPT, 60) is None:
             raise PeerSetupError('peer shell prompt never appeared after Enter')
         self.milestone('peer root shell active')
-        # Deterministic ordering without machine control: kill the bogus udhcpd
-        # rcS started FIRST so nothing answers while we provision; the DUT's
-        # DISCOVERs retry until the *reconfigured* udhcpd starts LAST, once every
-        # other service is up. Removes the bogus-DNS and services-not-ready races.
+        # Kill the udhcpd rcS started, so the only server the DUT can ever see
+        # is the reconfigured one started last, once every other service is up.
         self.peer.run_cmd('stop_dhcp_and_remount',
                           'pkill udhcpd 2>/dev/null; '
                           'mount -o remount,rw /dev/root / && mkdir -p /tmp && echo RW_OK')
@@ -340,6 +337,15 @@ class RenodeRun:
                           .format(PEER_IP, PEER_IP))
         self.milestone('peer services up (dnsd, tcp {}, udp {}, bulk {}); udhcpd started last'
                        .format(PEER_ECHO_TCP, PEER_ECHO_UDP, PEER_BULK_TCP))
+
+    def release_dut(self):
+        """Let the SoC and the EC run; the resc started them halted. The
+        monitor reads Renode's stdin (--console)."""
+        self.check_alive()
+        os.write(self._stdin_w,
+                 b'mach set "SoC"\nsysbus.cpu IsHalted false\n'
+                 b'mach set "EC"\nsysbus.cpu IsHalted false\nmach clear\n')
+        self.milestone('DUT released')
 
     def shutdown(self):
         try:
@@ -487,6 +493,7 @@ def do_run(args, run_idx):
         try:
             run.launch()
             run.bring_up_peer()
+            run.release_dut()
             run.wait_for([MARK_BOOT], args.timeout_boot)
             run.wait_for([MARK_NET_OK], args.timeout_net_ready)
             problems = run.collect_results()

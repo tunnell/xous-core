@@ -108,21 +108,16 @@ impl Dialogue {
                 } else {
                     // insert a new post in the correct position
                     // OR replace an existing post with matching timestamp & author
-                    let i = self.posts.partition_point(|p| p.timestamp() < new_ts);
-                    let last = self.posts.len() - 1;
-                    for n in i..last {
-                        if let Some(old) = self.posts.get(n) {
-                            if old.timestamp() == new_ts {
-                                if old.author_id() == author_id {
-                                    log::info!("replace matching post at {n}");
-                                    self.posts[i] = new;
-                                    break;
-                                }
-                            } else {
-                                log::info!("insert new post at {n}");
-                                self.posts.insert(n, new);
-                                break;
-                            }
+                    let start = self.posts.partition_point(|p| p.timestamp() < new_ts);
+                    let end = self.posts.partition_point(|p| p.timestamp() <= new_ts);
+                    match (start..end).find(|&n| self.posts[n].author_id() == author_id) {
+                        Some(n) => {
+                            log::info!("replace matching post at {n}");
+                            self.posts[n] = new;
+                        }
+                        None => {
+                            log::info!("insert new post at {end}");
+                            self.posts.insert(end, new);
                         }
                     }
                 }
@@ -139,22 +134,10 @@ impl Dialogue {
     /// * `timestamp` - the Post timestamp criteria
     /// * `author` - the Post Author criteria
     pub fn post_find(&self, author: &str, timestamp: u64) -> Option<usize> {
-        if let Some(author_id) = self.author_lookup.get(author) {
-            let i = self.posts.partition_point(|p| p.timestamp() < timestamp);
-            let last = self.posts.len() - 1;
-            for n in i..last {
-                if let Some(post) = self.posts.get(n) {
-                    if post.timestamp() == timestamp {
-                        if post.author_id() == *author_id {
-                            return Some(n);
-                        }
-                    } else {
-                        break;
-                    }
-                }
-            }
-        }
-        None
+        let author_id = *self.author_lookup.get(author)?;
+        let start = self.posts.partition_point(|p| p.timestamp() < timestamp);
+        let end = self.posts.partition_point(|p| p.timestamp() <= timestamp);
+        (start..end).find(|&n| self.posts[n].author_id() == author_id)
     }
 
     /// Return Some<Post> by index in the Dialogue, or None.
@@ -215,5 +198,60 @@ impl Dialogue {
         } else {
             None
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Dialogue;
+
+    fn texts(dialogue: &Dialogue) -> Vec<&str> { dialogue.posts().map(|p| p.text()).collect() }
+
+    fn dialogue(posts: &[(&str, u64, &str)]) -> Dialogue {
+        let mut dialogue = Dialogue::new("test");
+        for (author, timestamp, text) in posts {
+            dialogue.post_add(author, *timestamp, text, None, None).unwrap();
+        }
+        dialogue
+    }
+
+    #[test]
+    fn post_between_the_last_two_is_inserted() {
+        let d = dialogue(&[("alice", 10, "a"), ("alice", 30, "c"), ("bob", 20, "b")]);
+        assert_eq!(texts(&d), ["a", "b", "c"]);
+    }
+
+    #[test]
+    fn newest_post_is_replaced() {
+        let d = dialogue(&[("alice", 10, "a"), ("bob", 20, "b"), ("bob", 20, "b again")]);
+        assert_eq!(texts(&d), ["a", "b again"]);
+    }
+
+    #[test]
+    fn replacement_leaves_other_authors_with_the_same_timestamp() {
+        let d = dialogue(&[
+            ("alice", 10, "a"),
+            ("bob", 10, "b"),
+            ("carol", 10, "c"),
+            ("dave", 20, "d"),
+            ("bob", 10, "b again"),
+        ]);
+        assert_eq!(texts(&d), ["a", "b again", "c", "d"]);
+    }
+
+    #[test]
+    fn new_author_at_the_newest_timestamp_is_appended() {
+        let d = dialogue(&[("alice", 10, "a"), ("bob", 20, "b"), ("carol", 20, "c")]);
+        assert_eq!(texts(&d), ["a", "b", "c"]);
+    }
+
+    #[test]
+    fn post_find_sees_every_post() {
+        let d = dialogue(&[("alice", 10, "a"), ("bob", 20, "b"), ("carol", 20, "c")]);
+        assert_eq!(d.post_find("alice", 10), Some(0));
+        assert_eq!(d.post_find("bob", 20), Some(1));
+        assert_eq!(d.post_find("carol", 20), Some(2));
+        assert_eq!(d.post_find("alice", 20), None);
+        assert_eq!(d.post_find("dave", 20), None);
     }
 }

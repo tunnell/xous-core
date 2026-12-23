@@ -1,0 +1,11 @@
+[package]
+name = "nts"
+version = "0.1.0"
+edition = "2021"
+description = "One authenticated time query with Network Time Security (RFC 8915)"
+
+[dependencies]
+# 0.8 needs aes 0.9, which the patch to services/aes does not cover
+aes-siv = { version = "=0.7.0", default-features = false, features = ["alloc"] }
+# note requirement for patch to xous-ring in workspace Cargo.toml
+rustls = { version = "=0.22.2", default-features = false, features = ["ring"] }

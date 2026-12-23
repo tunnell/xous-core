@@ -103,6 +103,7 @@ members = [
   "libs/chat",
   "libs/flatipc",
   "libs/flatipc-derive",
+  "libs/nts",
   "libs/perflib",
   "libs/tls",
   "libs/userprefs",

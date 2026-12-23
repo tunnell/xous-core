@@ -28,6 +28,7 @@ trng = { path = "../trng" }
 llio = { path = "../llio" }
 pddb = { path = "../pddb" }
 chrono = { version = "0.4.33", default-features = false, features = ["std"] }
+nts = { path = "../../libs/nts" }
 sntpc = { version = "0.3.1" }                                                 #, features = ["log"]
 locales = { path = "../../locales" }
 gam = { path = "../gam" }

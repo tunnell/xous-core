@@ -2,6 +2,7 @@
 #![cfg_attr(target_os = "none", no_main)]
 
 mod api;
+mod nts_roots;
 mod time; // why is this here? because it's the only place it'll fit. :-/
 use std::collections::HashMap;
 use std::convert::TryInto;

@@ -43,6 +43,8 @@ use xous::{Message, send_message};
 /// Anyone who wants to check if time has been initialized would use this name.
 pub const TIME_SERVER_PUBLIC: &'static [u8; 16] = b"timeserverpublic";
 
+const NTS_SERVER: &str = "nts.netnod.se";
+
 #[allow(dead_code)]
 const CTL3: usize = 0;
 #[allow(dead_code)]
@@ -566,6 +568,24 @@ fn simple_kilofloat_parse(input: &str) -> core::result::Result<i32, ParseIntErro
     }
 }
 
+/// The build time in seconds since 1970; `None` for a build with `--no-timestamp`.
+fn build_time() -> Option<u64> {
+    let version = ticktimer_server::Ticktimer::new().ok()?.get_version();
+    let built = chrono::DateTime::parse_from_rfc2822(version.lines().nth(1)?).ok()?;
+    (built.timestamp() > 0).then(|| built.timestamp() as u64)
+}
+
+fn nts_time(trng: &trng::Trng) -> core::result::Result<nts::Time, String> {
+    let floor = build_time().ok_or(t!("rtc.nts_no_build_time", locales::LANG))?;
+    let mut random = |buf: &mut [u8]| {
+        for chunk in buf.chunks_mut(4) {
+            chunk.copy_from_slice(&trng.get_u32().unwrap().to_le_bytes()[..chunk.len()]);
+        }
+    };
+    nts::get_time(NTS_SERVER, crate::nts_roots::ROOTS, floor, &mut random, nts::Limits::default())
+        .map_err(|e| e.to_string())
+}
+
 pub(crate) fn start_time_ux() {
     thread::spawn({
         move || {
@@ -659,6 +679,55 @@ pub(crate) fn start_time_ux() {
                                 }
                             }
                             _ => log::error!("get_radiobutton failed"),
+                        }
+                        if try_ntp {
+                            match nts_time(&trng) {
+                                Ok(time) => {
+                                    log::info!("Got NTS time, round trip {:?}", time.round_trip());
+                                    let utc_ms = time.now().as_millis() as u64;
+                                    xous::send_message(
+                                        timeserver_cid,
+                                        Message::new_scalar(
+                                            crate::time::TimeOp::SetUtcTimeMs.to_usize().unwrap(),
+                                            (utc_ms >> 32) as usize,
+                                            (utc_ms & 0xFFFF_FFFF) as usize,
+                                            0,
+                                            0,
+                                        ),
+                                    )
+                                    .expect("couldn't set time");
+                                    log::info!(
+                                        "{}RTC.NTSOK,{}",
+                                        precursor_hal::board::BOOKEND_START,
+                                        precursor_hal::board::BOOKEND_END
+                                    );
+                                    continue;
+                                }
+                                Err(reason) => {
+                                    log::info!("NTS failed: {}", reason);
+                                    log::info!(
+                                        "{}RTC.NTSFAIL,{}",
+                                        precursor_hal::board::BOOKEND_START,
+                                        precursor_hal::board::BOOKEND_END
+                                    );
+                                    modals
+                                        .add_list_item(t!("pddb.no", locales::LANG))
+                                        .expect("couldn't build radio item list");
+                                    modals
+                                        .add_list_item(t!("pddb.yes", locales::LANG))
+                                        .expect("couldn't build radio item list");
+                                    let prompt = format!(
+                                        "{}\n{}\n\n{}",
+                                        t!("rtc.nts_fail", locales::LANG),
+                                        reason,
+                                        t!("rtc.nts_fallback", locales::LANG)
+                                    );
+                                    match modals.get_radiobutton(&prompt) {
+                                        Ok(selection) if selection == t!("pddb.yes", locales::LANG) => (),
+                                        _ => try_ntp = false,
+                                    }
+                                }
+                            }
                         }
                         if try_ntp {
                             let local_port = (trng.get_u32().unwrap() % 16384 + 49152) as u16;

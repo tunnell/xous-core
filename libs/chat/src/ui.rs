@@ -261,7 +261,6 @@ impl Ui {
                 self.redraw().expect("couldn't redraw screen");
             }
             Err(e) if self.pddb_key.is_some() && !dialogue::no_usable_record(&e) => {
-                // the previous Dialogue must not be saved under the new key
                 self.dialogue = None;
                 self.redraw().expect("couldn't redraw screen");
             }

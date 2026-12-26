@@ -217,10 +217,6 @@ impl Dialogue {
         }
     }
 
-    /// Replace the stored record with this Dialogue and return its length in bytes.
-    ///
-    /// `delete` removes the old record and `create` opens a new, empty one. Neither is called if the
-    /// Dialogue is too large to store.
     pub(crate) fn save<K: Write>(
         &self,
         delete: impl FnOnce() -> Result<(), Error>,
@@ -234,8 +230,6 @@ impl Dialogue {
                 format!("Dialogue is {} bytes, the limit is {}", bytes.len(), MAX_BYTES),
             ));
         }
-        // a PddbKey cannot be truncated: a shorter archive would keep the old tail, where rkyv looks
-        // for the root
         match delete() {
             Err(e) if e.kind() != ErrorKind::NotFound => return Err(e),
             _ => (),
@@ -244,7 +238,6 @@ impl Dialogue {
         Ok(bytes.len())
     }
 
-    /// Read a whole Dialogue. A record that fails validation is an `InvalidData` error.
     pub(crate) fn read_from<R: Read>(reader: &mut R) -> Result<Dialogue, Error> {
         let mut bytes = Vec::<u8>::new();
         reader.take((MAX_BYTES + 2) as u64).read_to_end(&mut bytes)?;
@@ -257,7 +250,6 @@ impl Dialogue {
     }
 }
 
-/// True if a failed open or read means that there is no usable record, false if it may work later.
 pub(crate) fn no_usable_record(e: &Error) -> bool {
     matches!(e.kind(), ErrorKind::NotFound | ErrorKind::InvalidData)
 }
@@ -268,13 +260,10 @@ mod save_tests {
 
     use super::*;
 
-    /// PDDB_BUF_DATA_LEN, which is private to the pddb crate
     const IPC_CAP: usize = 4072;
 
-    /// One record that behaves like a key in the PDDB.
     struct Store(RefCell<Option<Vec<u8>>>);
 
-    /// Like a PddbKey, moves at most one IPC buffer in each call and never shortens the record.
     struct Key<'a> {
         store: &'a Store,
         pos: usize,

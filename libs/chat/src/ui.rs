@@ -269,7 +269,6 @@ impl Ui {
     pub fn dialogue_set(&mut self, pddb_dict: &str, pddb_key: Option<&str>) {
         self.pddb_dict = Some(pddb_dict.to_string());
         self.pddb_key = pddb_key.map(|key| key.to_string());
-        // these index into the posts of the previous Dialogue
         self.layout_selected = None;
         self.layout_range.clear();
         if self.pddb_key.is_none() {

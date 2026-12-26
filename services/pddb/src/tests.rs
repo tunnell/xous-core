@@ -491,6 +491,13 @@ pub(crate) fn ci_tests(pddb_os: &mut PddbOs) -> Result<()> {
             xous::TESTING_RNG_SEED.load(core::sync::atomic::Ordering::SeqCst)
         );
 
+        if let Ok(cases) = std::env::var("PDDB_GROWTH_TEST") {
+            growth_tests(pddb_os, &cases)?;
+            log::info!("CI done");
+            xous::rsyscall(xous::SysCall::Shutdown).unwrap();
+            return Ok(());
+        }
+
         pddb_os.test_reset();
         log::info!("Creating `basecase1e`");
         log::set_max_level(log::LevelFilter::Info);
@@ -671,4 +678,93 @@ fn test_prune(hw: &mut PddbOs, basis_cache: &mut BasisCache) {
         log::info!("pruned {}", basis_cache.cache_prune(hw, cache_size - TARGET_SIZE));
     }
     log::info!("size is now {}", basis_cache.cache_size());
+}
+
+const GROWTH_DICT: &str = "growth";
+
+fn growth_data(first: u8, len: usize) -> Vec<u8> { (0..len).map(|i| first + (i % 127) as u8).collect() }
+
+fn growth_write(
+    hw: &mut PddbOs,
+    cache: &mut BasisCache,
+    key: &str,
+    data: &[u8],
+    truncate: bool,
+) -> Result<()> {
+    cache.key_update(hw, GROWTH_DICT, key, data, Some(0), None, None, truncate)
+}
+
+fn growth_check(hw: &mut PddbOs, cache: &mut BasisCache, key: &str, expected: &[u8]) {
+    let mut buf = vec![0u8; expected.len() + VPAGE_SIZE];
+    let read = cache.key_read(hw, GROWTH_DICT, key, &mut buf, Some(0), None).unwrap();
+    let wrong = (0..expected.len()).filter(|&i| i >= read || buf[i] != expected[i]).count();
+    log::info!("growth: key {} read {}, {} of {} bytes wrong", key, read, wrong, expected.len());
+    assert!(read == expected.len() && wrong == 0, "key {} was damaged", key);
+}
+
+fn growth_remount(hw: &mut PddbOs, mut cache: BasisCache) -> BasisCache {
+    cache.sync(hw, None, false).unwrap();
+    let mut cache = BasisCache::new();
+    cache.basis_add(hw.pddb_mount().expect("couldn't mount system basis"));
+    cache
+}
+
+fn growth_tests(hw: &mut PddbOs, cases: &str) -> Result<()> {
+    let a = growth_data(0x80, 5000);
+    let a_grown = growth_data(0x81, 10_000);
+    let b = growth_data(0, 5000);
+    for case in cases.split(',') {
+        log::info!("growth: case {}", case);
+        hw.test_reset();
+        hw.pddb_format(false, None)?;
+        let mut cache = BasisCache::new();
+        cache.basis_add(hw.pddb_mount().expect("couldn't mount system basis"));
+        cache.dict_add(hw, GROWTH_DICT, None)?;
+        growth_write(hw, &mut cache, "a", &a, false)?;
+        match case {
+            "newer" => {
+                cache = growth_remount(hw, cache);
+                growth_write(hw, &mut cache, "b", &b, false)?;
+                growth_write(hw, &mut cache, "a", &a_grown, false)?;
+                growth_check(hw, &mut cache, "a", &a_grown);
+                growth_check(hw, &mut cache, "b", &b);
+            }
+            "older" => {
+                cache = growth_remount(hw, cache);
+                growth_write(hw, &mut cache, "a", &a_grown, false)?;
+                growth_write(hw, &mut cache, "b", &b, false)?;
+                growth_check(hw, &mut cache, "a", &a_grown);
+                growth_check(hw, &mut cache, "b", &b);
+            }
+            "adjacent" => {
+                let reserved = cache.key_attributes(hw, GROWTH_DICT, "a", None)?.reserved as u64;
+                cache.sync(hw, None, false)?;
+                let mut basis = hw.pddb_mount().expect("couldn't mount system basis");
+                basis.large_alloc_ptr = Some(PageAlignedVa::from(LARGE_POOL_START + reserved));
+                cache = BasisCache::new();
+                cache.basis_add(basis);
+                growth_write(hw, &mut cache, "b", &b, false)?;
+                let result = growth_write(hw, &mut cache, "a", &a_grown, false);
+                log::info!("growth: extending into the neighbour returned {:?}", result);
+                growth_check(hw, &mut cache, "b", &b);
+                assert!(result.is_err(), "growth into another key was not refused");
+                growth_check(hw, &mut cache, "a", &a);
+                cache = growth_remount(hw, cache);
+                growth_check(hw, &mut cache, "a", &a);
+                growth_write(hw, &mut cache, "a", &a[..100], true)?;
+                growth_check(hw, &mut cache, "b", &b);
+                growth_write(hw, &mut cache, "a", &a, false)?;
+                growth_check(hw, &mut cache, "a", &a);
+                cache.key_remove(hw, GROWTH_DICT, "a", None, false)?;
+                growth_check(hw, &mut cache, "b", &b);
+                growth_write(hw, &mut cache, "a", &a_grown, false)?;
+                growth_check(hw, &mut cache, "a", &a_grown);
+            }
+            _ => panic!("unknown growth test case {}", case),
+        }
+        cache = growth_remount(hw, cache);
+        growth_check(hw, &mut cache, "a", &a_grown);
+        growth_check(hw, &mut cache, "b", &b);
+    }
+    Ok(())
 }

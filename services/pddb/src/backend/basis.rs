@@ -1481,7 +1481,9 @@ impl BasisCacheEntry {
     /// basically try to find the maximal extent of already allocated data, and start allocating from there.
     pub(crate) fn large_pool_update(&mut self, maybe_end: u64) {
         if maybe_end > self.large_alloc_ptr.unwrap_or(PageAlignedVa::from(LARGE_POOL_START)).as_u64() {
-            self.large_alloc_ptr = Some(PageAlignedVa::from(maybe_end));
+            let stride = PageAlignedVa::from(LARGE_FILE_MAX_SIZE).as_u64();
+            let next_free = LARGE_POOL_START + (maybe_end - LARGE_POOL_START).next_multiple_of(stride);
+            self.large_alloc_ptr = Some(PageAlignedVa::from(next_free));
         }
     }
 

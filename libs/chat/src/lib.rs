@@ -451,8 +451,14 @@ pub fn server(
             }),
             Some(ChatOp::DialogueSave) => {
                 log::info!("ChatOp::DialogueSave");
-                ui.dialogue_save().expect("failed to save Dialogue");
-                ui.dialogue_read().expect("failed to read Dialogue");
+                match ui.dialogue_save() {
+                    Ok(()) => {
+                        if let Err(e) = ui.dialogue_read() {
+                            log::warn!("failed to read back Dialogue after save: {e}");
+                        }
+                    }
+                    Err(e) => log::warn!("failed to save Dialogue, keeping in-memory copy: {e}"),
+                }
                 if allow_redraw {
                     ui.redraw().expect("CHAT couldn't redraw");
                 }

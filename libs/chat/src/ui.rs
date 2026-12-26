@@ -1,6 +1,6 @@
 use std::cmp::min;
 use std::fmt::Write as TextWrite;
-use std::io::{Error, ErrorKind, Read, Write};
+use std::io::{Error, ErrorKind};
 
 use blitstr2::GlyphStyle;
 use dialogue::{Dialogue, post::Post};
@@ -186,43 +186,26 @@ impl Ui {
         match (&self.pddb_dict, &self.pddb_key) {
             (Some(dict), Some(key)) => {
                 match self.pddb.get(&dict, &key, None, true, false, None, None::<fn()>) {
-                    Ok(mut pddb_key) => {
-                        let mut bytes = [0u8; dialogue::MAX_BYTES + 2];
-                        match pddb_key.read(&mut bytes) {
-                            Ok(pos) => {
-                                let archive = unsafe {
-                                    rkyv::access_unchecked::<dialogue::ArchivedDialogue>(&bytes[..pos])
-                                };
-                                self.dialogue =
-                                    match rkyv::deserialize::<Dialogue, rkyv::rancor::Error>(archive) {
-                                        Ok(dialogue) => {
-                                            // show most recent posts onscreen
-                                            self.layout_selected = dialogue.post_last();
-                                            self.layout_range.clear();
-                                            self.layout_topdown = false;
-                                            Some(dialogue)
-                                        }
-                                        Err(e) => {
-                                            log::warn!(
-                                                "failed to deserialize Dialogue {}:{} {}",
-                                                dict,
-                                                key,
-                                                e
-                                            );
-                                            None
-                                        }
-                                    };
-                                log::debug!("get '{}' = '{:?}'", key, self.dialogue);
-                            }
-                            Err(e) => log::warn!("failed to read {}: {e}", key),
+                    Ok(mut pddb_key) => match Dialogue::read_from(&mut pddb_key) {
+                        Ok(dialogue) => {
+                            // show most recent posts onscreen
+                            self.layout_selected = dialogue.post_last();
+                            self.layout_range.clear();
+                            self.layout_topdown = false;
+                            log::debug!("get '{}' = '{:?}'", key, dialogue);
+                            self.dialogue = Some(dialogue);
+                            Ok(())
                         }
-                    }
+                        Err(e) => {
+                            log::warn!("failed to read Dialogue {}:{} {}", dict, key, e);
+                            Err(e)
+                        }
+                    },
                     Err(e) => {
                         log::warn!("failed to get {}: {e}", key);
-                        return Err(Error::new(ErrorKind::InvalidData, "missing"));
+                        Err(e)
                     }
                 }
-                Ok(())
             }
             _ => {
                 log::warn!("missing pddb dict or key");
@@ -236,22 +219,21 @@ impl Ui {
         match (&self.dialogue, &self.pddb_dict, &self.pddb_key) {
             (Some(dialogue), Some(dict), Some(key)) => {
                 let hint = Some(dialogue::MAX_BYTES + 2);
-                match self.pddb.get(&dict, &key, None, true, true, hint, None::<fn()>) {
-                    Ok(mut pddb_key) => {
-                        let bytes = rkyv::to_bytes::<rkyv::rancor::Error>(dialogue).unwrap();
-                        match pddb_key.write(&bytes) {
-                            Ok(len) => {
-                                self.pddb.sync().ok();
-                                log::info!("Wrote {} bytes to {}:{}", len, dict, key);
-                            }
-                            Err(e) => {
-                                log::warn!("Error writing {}:{}: {:?}", dict, key, e);
-                            }
-                        }
+                let result = dialogue.save(
+                    || self.pddb.delete_key(dict, key, None),
+                    || self.pddb.get(dict, key, None, true, true, hint, None::<fn()>),
+                );
+                match result {
+                    Ok(len) => {
+                        self.pddb.sync().ok();
+                        log::info!("Wrote {} bytes to {}:{}", len, dict, key);
+                        Ok(())
                     }
-                    Err(e) => log::warn!("failed to create {}:{}\n{}", dict, key, e),
+                    Err(e) => {
+                        log::warn!("Error writing {}:{}: {:?}", dict, key, e);
+                        Err(e)
+                    }
                 }
-                Ok(())
             }
             _ => {
                 log::warn!("missing dict, key or dialogue");
@@ -276,6 +258,10 @@ impl Ui {
         match self.dialogue_read() {
             Ok(_) => {
                 log::info!("read dialogue {:?}:{:?}", self.pddb_dict, self.pddb_key);
+                self.redraw().expect("couldn't redraw screen");
+            }
+            Err(e) if self.pddb_key.is_some() && !dialogue::no_usable_record(&e) => {
+                self.dialogue = None;
                 self.redraw().expect("couldn't redraw screen");
             }
             Err(_) => {

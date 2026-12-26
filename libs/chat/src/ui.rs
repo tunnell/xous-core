@@ -658,7 +658,6 @@ impl Ui {
                         }
                     };
                     if total_height + next_height > self.vp.layout_screensize.y as u32 {
-                        // the first `i` posts fit, this one does not
                         self.layout_range = fitted_range(self.layout_topdown, starting_at, i);
                         break;
                     }
@@ -789,9 +788,6 @@ impl Ui {
     }
 }
 
-/// The indices of `fits` posts from `starting_at` on, in drawing order: to newer posts when laying out
-/// top-down, to older ones otherwise. At least one post is returned, so that one taller than the screen is
-/// still drawn.
 fn fitted_range(topdown: bool, starting_at: usize, fits: usize) -> Vec<usize> {
     let more = fits.saturating_sub(1);
     if topdown {

@@ -81,15 +81,6 @@ impl Dialogue {
                 let mut new = Post::new(
                     author_id, timestamp, text, None, // TODO implement
                 );
-                if self.posts.len() == 0 {
-                    self.posts.push(new);
-                    return Ok(());
-                }
-                let new_ts = new.timestamp();
-                let first_ts = self.posts.first().map_or(0, |p| p.timestamp());
-                let last_ts = self.posts.last().map_or(0, |p| p.timestamp());
-                log::trace!("{:?}", new);
-
                 // compute the bounds for the post if visual properties are specified
                 if let Some((vp, gam)) = vp {
                     let mut layout_bubble = default_textview(&new, false, vp);
@@ -98,6 +89,14 @@ impl Dialogue {
                         new.bounding_box = layout_bubble.bounds_computed;
                     }
                 }
+                if self.posts.len() == 0 {
+                    self.posts.push(new);
+                    return Ok(());
+                }
+                let new_ts = new.timestamp();
+                let first_ts = self.posts.first().map_or(0, |p| p.timestamp());
+                let last_ts = self.posts.last().map_or(0, |p| p.timestamp());
+                log::trace!("{:?}", new);
 
                 if new_ts > last_ts {
                     log::info!("insert new post at end");

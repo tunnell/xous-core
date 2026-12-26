@@ -663,9 +663,8 @@ impl DictCacheEntry {
                     );
                     let new_reservation_abs_addr =
                         PageAlignedVa::from(kcache.start + offset as u64 + data.len() as u64).as_u64();
-                    let new_vpages =
-                        ((kcache.start + kcache.reserved)..new_reservation_abs_addr).step_by(VPAGE_SIZE);
-                    // large keys can lie directly behind one another on disks written by older versions
+                    let old_end = kcache.start + kcache.reserved;
+                    let new_vpages = (old_end..new_reservation_abs_addr).step_by(VPAGE_SIZE);
                     if new_vpages.clone().any(|va| v2p_map.contains_key(&VirtAddr::new(va).unwrap())) {
                         log::error!("Can't extend {}: the space behind it is already in use", name);
                         return Err(Error::new(ErrorKind::Other, "no room to extend large key"));

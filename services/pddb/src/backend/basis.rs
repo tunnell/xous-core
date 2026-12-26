@@ -1478,8 +1478,7 @@ impl BasisCacheEntry {
     }
 
     /// called during the initial basis scan to track where the large allocation pointer end should be.
-    /// basically try to find the maximal extent of already allocated data, and start allocating from the next
-    /// multiple of the large file stride, so that the key holding that extent still has room to grow.
+    /// basically try to find the maximal extent of already allocated data, and start allocating from there.
     pub(crate) fn large_pool_update(&mut self, maybe_end: u64) {
         if maybe_end > self.large_alloc_ptr.unwrap_or(PageAlignedVa::from(LARGE_POOL_START)).as_u64() {
             let stride = PageAlignedVa::from(LARGE_FILE_MAX_SIZE).as_u64();

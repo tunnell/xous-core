@@ -682,7 +682,6 @@ fn test_prune(hw: &mut PddbOs, basis_cache: &mut BasisCache) {
 
 const GROWTH_DICT: &str = "growth";
 
-/// `first` differs between the two keys, so that bytes of one never match the other's at the same offset.
 fn growth_data(first: u8, len: usize) -> Vec<u8> { (0..len).map(|i| first + (i % 127) as u8).collect() }
 
 fn growth_write(
@@ -710,10 +709,6 @@ fn growth_remount(hw: &mut PddbOs, mut cache: BasisCache) -> BasisCache {
     cache
 }
 
-/// Large keys that grow in place next to another large key. `cases` is a comma separated list:
-///  - newer: remount between the creation of two keys, then the older one grows
-///  - older: remount, the existing key grows, then a second one is created
-///  - adjacent: the second key lies directly behind the first, as older versions placed it
 fn growth_tests(hw: &mut PddbOs, cases: &str) -> Result<()> {
     let a = growth_data(0x80, 5000);
     let a_grown = growth_data(0x81, 10_000);

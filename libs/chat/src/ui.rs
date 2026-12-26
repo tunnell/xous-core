@@ -658,11 +658,7 @@ impl Ui {
                         }
                     };
                     if total_height + next_height > self.vp.layout_screensize.y as u32 {
-                        if self.layout_topdown {
-                            self.layout_range = (starting_at..starting_at + i).collect();
-                        } else {
-                            self.layout_range = (starting_at - i..=starting_at).rev().collect();
-                        }
+                        self.layout_range = fitted_range(self.layout_topdown, starting_at, i);
                         break;
                     }
                     total_height += next_height;
@@ -672,7 +668,7 @@ impl Ui {
                     // to the last possible message.
                     log::debug!("Not enough elements to fill the screen");
                     if self.layout_topdown {
-                        self.layout_range = (starting_at..).collect();
+                        self.layout_range = (starting_at..dialogue.posts_as_slice().len()).collect();
                     } else {
                         if dialogue.posts_as_slice().len() > 0 {
                             self.layout_range = (0..=starting_at).rev().collect();
@@ -789,5 +785,31 @@ impl Ui {
         } else {
             Err(Error::new(ErrorKind::InvalidData, "missing dialogue"))
         }
+    }
+}
+
+fn fitted_range(topdown: bool, starting_at: usize, fits: usize) -> Vec<usize> {
+    let more = fits.saturating_sub(1);
+    if topdown {
+        (starting_at..=starting_at + more).collect()
+    } else {
+        (starting_at.saturating_sub(more)..=starting_at).rev().collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::fitted_range;
+
+    #[test]
+    fn fitted_range_excludes_the_post_that_did_not_fit() {
+        assert_eq!(fitted_range(false, 8, 7), [8, 7, 6, 5, 4, 3, 2]);
+        assert_eq!(fitted_range(true, 2, 7), [2, 3, 4, 5, 6, 7, 8]);
+    }
+
+    #[test]
+    fn fitted_range_keeps_a_post_taller_than_the_screen() {
+        assert_eq!(fitted_range(false, 8, 0), [8]);
+        assert_eq!(fitted_range(true, 8, 0), [8]);
     }
 }

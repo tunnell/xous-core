@@ -99,7 +99,6 @@ impl Ui {
         let xns = XousNames::new().unwrap();
         let gam = gam::Gam::new(&xns).expect("can't connect to GAM");
 
-        // the name is per app because every app that uses this library starts its own icontray server
         let icontray_name = format!("_{} icon tray plugin_", app_name);
         let token = gam
             .register_ux(UxRegistration {
@@ -121,8 +120,8 @@ impl Ui {
         let canvas = gam.request_content_canvas(token).expect("couldn't get content canvas");
         let screensize = gam.get_canvas_bounds(canvas).expect("couldn't get dimensions of content canvas");
         // TODO this is a stub - implement F1-4 actions and autocompletes
-        let _icontray =
-            Icontray::new(icontray_name, Some(xous::connect(sid).unwrap()), ["F1", "F2", "F3", "F4"]);
+        let self_cid = xous::connect(sid).unwrap();
+        let _icontray = Icontray::new(icontray_name, Some(self_cid), ["F1", "F2", "F3", "F4"]);
         let menu_mgr = menu_matic(Vec::<MenuItem>::new(), app_menu, Some(xous::create_server().unwrap()))
             .expect("couldn't create MenuMatic manager");
         let pddb = pddb::Pddb::new();

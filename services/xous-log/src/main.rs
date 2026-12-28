@@ -84,21 +84,12 @@ fn reader_thread(arg: usize) {
                         } else {
                             "UNKNOWN"
                         };
-                        if lr.file_length as usize > lr.file.len() {
-                            return;
-                        }
-                        if lr.args_length as usize > lr.args.len() {
-                            return;
-                        }
-                        if lr.module_length as usize > lr.module.len() {
-                            return;
-                        }
 
-                        let file_slice = &lr.file[0..lr.file_length as usize];
+                        let file_slice = &lr.file[..lr.file.len().min(lr.file_length as usize)];
 
-                        let args_slice = &lr.args[0..lr.args_length as usize];
+                        let args_slice = &lr.args[..lr.args.len().min(lr.args_length as usize)];
 
-                        let module_slice = &lr.module[0..lr.module_length as usize];
+                        let module_slice = &lr.module[..lr.module.len().min(lr.module_length as usize)];
 
                         write!(output, "{}:", level).ok();
                         for c in module_slice {
